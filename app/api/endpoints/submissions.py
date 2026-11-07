@@ -66,15 +66,24 @@ def submit_code(
     if not problem:
         raise HTTPException(status_code=404, detail="Problem not found")
     
-    lang = (submission_in.language or "").lower()
-    if lang not in ["cpp", "c++", "python", "python3", "py"]:
-        raise HTTPException(status_code=400, detail="Only C++ and Python are supported currently")
+    lang = (submission_in.language or "cpp").lower().strip()
+    if lang in ["cpp", "c++"]:
+        canon_lang = "cpp"
+    elif lang in ["python", "python3", "py"]:
+        canon_lang = "python"
+    elif lang in ["java"]:
+        canon_lang = "java"
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported language '{submission_in.language}'. Supported: C++, Python, Java."
+        )
 
     submission = Submission(
         user_id=current_user.id,
         problem_id=submission_in.problem_id,
         code=submission_in.code,
-        language="python" if lang in ["python", "python3", "py"] else "cpp"
+        language=canon_lang
     )
     db.add(submission)
     db.commit()

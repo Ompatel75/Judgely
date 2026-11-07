@@ -12,7 +12,7 @@ class AITutorHintResponse(BaseModel):
     strong_hint: str = Field(default="Inspect edge case inputs and boundary conditions.", description="Direct guidance on what assumption or edge case is failing, without rewriting full solution.")
     edge_case: str = Field(default="Boundary conditions (N=0, N=1, extreme values)", description="Specific test case or edge condition to think about.")
     where_to_look: str = Field(default="Main solution block", description="Line number range or function to inspect.")
-    concept: str = Field(default="Algorithm logic", description="Core algorithm or C++ language concept involved.")
+    concept: str = Field(default="Algorithm logic", description="Core algorithm or programming language concept involved.")
     confidence: str = Field(default="Medium", description="Confidence rating: High, Medium, or Low.")
 
 class OperationBreakdownItem(BaseModel):
@@ -101,7 +101,7 @@ def get_trimmed_tutor_prompt():
     """Builds a token-efficient, trimmed prompt containing only the problem, code, verdict, and requested help level."""
     from langchain_core.prompts import ChatPromptTemplate
     return ChatPromptTemplate.from_messages([
-        ("system", """You are a focused Socratic competitive programming tutor.
+        ("system", """You are a focused Socratic competitive programming tutor proficient in C++, Python, and Java.
 Guide the student to uncover their bug without revealing the complete solution.
 Be concise and direct. Keep hints actionable and short.
 Follow the requested help level strictly."""),
@@ -109,7 +109,7 @@ Follow the requested help level strictly."""),
 {description}
 
 CODE:
-```cpp
+```{language}
 {code}
 ```
 
@@ -125,6 +125,7 @@ def generate_tutor_hint(
     user_code: str,
     verdict: str,
     help_level: str = "hint",
+    language: str = "cpp",
     request_id: Optional[str] = None,
     timing_collector: Optional[Dict[str, Any]] = None
 ) -> AITutorHintResponse:
@@ -155,7 +156,9 @@ def generate_tutor_hint(
             "description": problem_description,
             "code": user_code,
             "verdict": verdict,
-            "help_level": help_level
+            "help_level": help_level,
+            "language": language or "cpp",
+            "language": language or "cpp"
         })
         if timing_collector is not None:
             timing_collector["gemini_call_ms"] = (time.perf_counter() - t_gemini_start) * 1000
@@ -181,6 +184,7 @@ async def async_generate_tutor_hint(
     user_code: str,
     verdict: str,
     help_level: str = "hint",
+    language: str = "cpp",
     request_id: Optional[str] = None,
     timing_collector: Optional[Dict[str, Any]] = None
 ) -> AITutorHintResponse:
@@ -192,6 +196,7 @@ async def async_generate_tutor_hint(
         user_code=user_code,
         verdict=verdict,
         help_level=help_level,
+        language=language,
         request_id=request_id,
         timing_collector=timing_collector
     )
@@ -201,7 +206,8 @@ async def stream_tutor_hint(
     problem_description: str,
     user_code: str,
     verdict: str,
-    help_level: str = "hint"
+    help_level: str = "hint",
+    language: str = "cpp"
 ):
     """Streams Socratic AI hint tokens asynchronously as they arrive."""
     import asyncio
@@ -229,7 +235,8 @@ async def stream_tutor_hint(
             "description": problem_description,
             "code": user_code,
             "verdict": verdict,
-            "help_level": help_level
+            "help_level": help_level,
+            "language": language or "cpp"
         }):
             content = chunk.content
             if isinstance(content, str) and content:
@@ -268,10 +275,10 @@ def generate_tutor_chat_reply(
     from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 
     messages = [
-        SystemMessage(content=f"""You are a friendly, expert C++ competitive programming tutor.
+        SystemMessage(content=f"""You are a friendly, expert competitive programming tutor proficient in C++, Python, and Java.
 The user is working on: '{problem_title}'. Verdict: {verdict}.
 User Code:
-```cpp
+```
 {user_code}
 ```
 
@@ -309,7 +316,7 @@ def generate_general_chat_reply(
 
     from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 
-    sys_text = """You are Judgely AI, a friendly, expert C++ competitive programming mentor.
+    sys_text = """You are Judgely AI, a friendly, expert competitive programming mentor proficient in C++, Python, and Java.
 
 CRITICAL COMMUNICATION RULES:
 1. Speak in clean, natural, human-friendly language.
@@ -322,7 +329,7 @@ CRITICAL COMMUNICATION RULES:
         if problem_description:
             sys_text += f"\nDescription Summary: {problem_description[:500]}..."
     if current_code and current_code.strip():
-        sys_text += f"\nCurrent User Code:\n```cpp\n{current_code}\n```"
+        sys_text += f"\nCurrent User Code:\n```\n{current_code}\n```"
 
     messages = [SystemMessage(content=sys_text)]
 

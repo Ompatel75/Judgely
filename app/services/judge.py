@@ -5,6 +5,7 @@ import os
 import sys
 import time
 import subprocess
+import re
 from app.db.models import Submission, Problem, TestCase, VerdictEnum
 from app.db.database import SessionLocal
 
@@ -32,7 +33,7 @@ def normalize_output(text: str) -> str:
     return "\n".join(line.rstrip() for line in text.strip().splitlines())
 
 def judge_submission(submission_id: int, db: Session = None):
-    """Judge a submitted solution in Docker sandbox (if available) or local subprocess fallback."""
+    """Judge a submitted solution (C++, Python, Java) in Docker sandbox (if available) or local subprocess fallback."""
     own_session = False
     if db is None or not db.is_active:
         db = SessionLocal()
@@ -53,16 +54,61 @@ def judge_submission(submission_id: int, db: Session = None):
             return
 
         test_cases = db.query(TestCase).filter(TestCase.problem_id == problem.id).all()
-        lang = (submission.language or "cpp").lower()
+        lang = (submission.language or "cpp").lower().strip()
 
-        # If Docker is unavailable or if language is python, use local subprocess runner
-        if not is_docker_available() or lang in ["python", "python3", "py"]:
+        # If Docker is unavailable or if language is Python or Java, use local subprocess runner
+        if not is_docker_available() or lang in ["python", "python3", "py", "java"]:
             with tempfile.TemporaryDirectory() as temp_dir:
+                time_limit = float(problem.time_limit or 2.0)
+
                 if lang in ["python", "python3", "py"]:
                     code_path = os.path.join(temp_dir, "solution.py")
                     with open(code_path, "w", encoding="utf-8") as f:
                         f.write(submission.code)
+
+                    try:
+                        import py_compile
+                        py_compile.compile(code_path, doraise=True)
+                    except py_compile.PyCompileError:
+                        submission.verdict = VerdictEnum.CE
+                        db.commit()
+                        return
                     run_cmd = [sys.executable, "-u", "solution.py"]
+
+                elif lang in ["java"]:
+                    pub_match = re.search(r"public\s+class\s+([A-Za-z0-9_]+)", submission.code)
+                    if pub_match:
+                        class_name = pub_match.group(1)
+                    else:
+                        cls_match = re.search(r"class\s+([A-Za-z0-9_]+)", submission.code)
+                        class_name = cls_match.group(1) if cls_match else "Main"
+
+                    code_path = os.path.join(temp_dir, f"{class_name}.java")
+                    with open(code_path, "w", encoding="utf-8") as f:
+                        f.write(submission.code)
+
+                    compile_cmd = ["javac", "-encoding", "UTF-8", f"{class_name}.java"]
+                    try:
+                        res = subprocess.run(
+                            compile_cmd,
+                            cwd=temp_dir,
+                            capture_output=True,
+                            timeout=30
+                        )
+                        if res.returncode != 0:
+                            submission.verdict = VerdictEnum.CE
+                            db.commit()
+                            return
+                    except Exception as e:
+                        print(f"Java compilation failed: {e}")
+                        submission.verdict = VerdictEnum.CE
+                        db.commit()
+                        return
+
+                    run_cmd = ["java", "-Xmx256m", "-Xss64m", "-Dfile.encoding=UTF-8", "-cp", temp_dir, class_name]
+                    # Generous time limit for JVM startup
+                    time_limit = max(time_limit * 1.5, time_limit + 1.0)
+
                 else:
                     # C++ compilation
                     code_path = os.path.join(temp_dir, "solution.cpp")
@@ -90,7 +136,6 @@ def judge_submission(submission_id: int, db: Session = None):
                     run_cmd = [os.path.join(temp_dir, executable_name)]
 
                 max_time_used = 0.0
-                time_limit = float(problem.time_limit or 2.0)
 
                 for tc in test_cases:
                     start_time = time.time()
@@ -155,7 +200,7 @@ def judge_submission(submission_id: int, db: Session = None):
                 submission.verdict = VerdictEnum.CE
                 db.commit()
                 return
-            except Exception as e:
+            except Exception:
                 submission.verdict = VerdictEnum.RE
                 db.commit()
                 return
@@ -228,20 +273,74 @@ def run_code(
     time_limit: float = 2.0
 ) -> dict:
     """
-    Lightweight, synchronous execution of code against sample or custom test cases.
+    Lightweight, synchronous execution of code (C++, Python, Java) against sample or custom test cases.
     Returns per-testcase execution details and error logs if any.
     """
     if not test_cases:
         test_cases = [{"input": "", "expected": ""}]
 
-    lang = (language or "cpp").lower()
+    lang = (language or "cpp").lower().strip()
     with tempfile.TemporaryDirectory() as temp_dir:
         # 1. Setup & compile if needed
         if lang in ["python", "python3", "py"]:
             code_path = os.path.join(temp_dir, "solution.py")
             with open(code_path, "w", encoding="utf-8") as f:
                 f.write(code)
+
+            try:
+                import py_compile
+                py_compile.compile(code_path, doraise=True)
+            except py_compile.PyCompileError as pe:
+                return {
+                    "status": "Compilation Error",
+                    "results": [],
+                    "error": str(pe)
+                }
             run_cmd = [sys.executable, "-u", "solution.py"]
+
+        elif lang in ["java"]:
+            pub_match = re.search(r"public\s+class\s+([A-Za-z0-9_]+)", code)
+            if pub_match:
+                class_name = pub_match.group(1)
+            else:
+                cls_match = re.search(r"class\s+([A-Za-z0-9_]+)", code)
+                class_name = cls_match.group(1) if cls_match else "Main"
+
+            code_path = os.path.join(temp_dir, f"{class_name}.java")
+            with open(code_path, "w", encoding="utf-8") as f:
+                f.write(code)
+
+            compile_cmd = ["javac", "-encoding", "UTF-8", f"{class_name}.java"]
+            try:
+                comp = subprocess.run(
+                    compile_cmd,
+                    cwd=temp_dir,
+                    capture_output=True,
+                    timeout=20
+                )
+                if comp.returncode != 0:
+                    err_msg = comp.stderr.decode("utf-8", errors="replace") if isinstance(comp.stderr, bytes) else str(comp.stderr)
+                    return {
+                        "status": "Compilation Error",
+                        "results": [],
+                        "error": err_msg.strip() or "Java compilation failed."
+                    }
+            except subprocess.TimeoutExpired:
+                return {
+                    "status": "Compilation Error",
+                    "results": [],
+                    "error": "Java compilation timed out after 20 seconds."
+                }
+            except Exception as e:
+                return {
+                    "status": "Compilation Error",
+                    "results": [],
+                    "error": f"Failed to invoke Java compiler (javac): {str(e)}"
+                }
+
+            run_cmd = ["java", "-Xmx256m", "-Xss64m", "-Dfile.encoding=UTF-8", "-cp", temp_dir, class_name]
+            time_limit = max(time_limit * 1.5, time_limit + 1.0)
+
         elif lang in ["cpp", "c++"]:
             code_path = os.path.join(temp_dir, "solution.cpp")
             with open(code_path, "w", encoding="utf-8") as f:
@@ -259,7 +358,7 @@ def run_code(
                     timeout=20
                 )
                 if comp.returncode != 0:
-                    err_msg = comp.stderr.decode("utf-8", errors="replace")
+                    err_msg = comp.stderr.decode("utf-8", errors="replace") if isinstance(comp.stderr, bytes) else str(comp.stderr)
                     return {
                         "status": "Compilation Error",
                         "results": [],
@@ -278,11 +377,12 @@ def run_code(
                     "error": f"Failed to invoke compiler (g++): {str(e)}"
                 }
             run_cmd = [executable_path]
+
         else:
             return {
                 "status": "Runtime Error",
                 "results": [],
-                "error": f"Unsupported language: '{language}'. Supported: C++, Python."
+                "error": f"Unsupported language: '{language}'. Supported: C++, Python, Java."
             }
 
         # 2. Run against each test case

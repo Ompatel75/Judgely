@@ -562,7 +562,8 @@ async def generate_hint_sse_stream(
             problem_description=problem.description,
             user_code=submission.code,
             verdict=verdict_str,
-            help_level=help_level
+            help_level=help_level,
+            language=submission.language or "cpp"
         ):
             # Check client disconnect cleanly on each chunk
             if await request.is_disconnected():
@@ -749,6 +750,7 @@ async def get_ai_tutor_hint(
             user_code=submission.code,
             verdict=verdict_str,
             help_level="concise_hint",
+            language=submission.language or "cpp",
             request_id=request_id,
             timing_collector=timing_collector
         )
