@@ -12,7 +12,7 @@ _404_response = {"description": "Problem not found."}
 @router.get(
     "/{problem_id}/next",
     summary="Get next progressive hint",
-    description="Retrieves the next unrevealed hint (level 1-5) for a problem. Leverages pre-generated DB hints (<10ms) without invoking external LLMs.",
+    description="Retrieves the next unrevealed hint (level 1-5) for a problem using pre-generated instant hints.",
     responses={404: _404_response}
 )
 def get_next_hint(

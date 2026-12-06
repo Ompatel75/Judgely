@@ -11,7 +11,7 @@ export const Footer: React.FC = () => {
             <span className="font-mono text-text-secondary">Judgely Online Judge</span>
           </div>
           <span className="text-white/10 hidden sm:inline">•</span>
-          <span className="font-mono hidden sm:inline">Async Celery & Redis Queue</span>
+          <span className="font-mono hidden sm:inline">Fast Background Evaluation</span>
         </div>
 
         <div className="flex items-center gap-4 text-[11px] font-mono">
@@ -21,11 +21,11 @@ export const Footer: React.FC = () => {
           </div>
           <div className="flex items-center gap-1 text-text-muted">
             <Cpu className="w-3 h-3 text-text-muted" />
-            <span>Sandboxed Docker Runner</span>
+            <span>Isolated Code Runner</span>
           </div>
           <div className="flex items-center gap-1 text-text-muted hidden md:flex">
             <Shield className="w-3 h-3" />
-            <span>JWT Secured</span>
+            <span>Encrypted Sessions</span>
           </div>
         </div>
       </div>

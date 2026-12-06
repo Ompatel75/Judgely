@@ -4,6 +4,8 @@ from app.api.dependencies import get_db, get_current_user
 from app.db.models import User, InterviewSession, InterviewMessage, InterviewEvaluation
 from app.schemas.ai_advanced import InterviewStartRequest, InterviewChatRequest, InterviewChatResponse
 from app.services.ai_advanced import generate_interview_chat_reply, evaluate_mock_interview
+from app.services.ai_resilience import check_user_rate_limit
+from app.services.prompt_guard import SAFE_REFUSAL_MESSAGE, detect_prompt_injection
 
 router = APIRouter()
 
@@ -17,9 +19,21 @@ def start_interview(req: InterviewStartRequest, db: Session = Depends(get_db), c
 
 @router.post("/{session_id}/chat", response_model=InterviewChatResponse)
 def chat_interview(session_id: int, req: InterviewChatRequest, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    allowed, retry_after, error_msg = check_user_rate_limit(current_user.id)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=error_msg,
+            headers={"Retry-After": str(retry_after)}
+        )
+
     session = db.query(InterviewSession).filter(InterviewSession.id == session_id, InterviewSession.user_id == current_user.id).first()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+
+    blocked, _ = detect_prompt_injection(req.message)
+    if blocked:
+        return InterviewChatResponse(reply=SAFE_REFUSAL_MESSAGE)
         
     user_msg = InterviewMessage(session_id=session_id, role="candidate", content=req.message)
     db.add(user_msg)

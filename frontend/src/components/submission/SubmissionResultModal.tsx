@@ -61,10 +61,10 @@ export const SubmissionResultModal: React.FC<SubmissionResultModalProps> = ({
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs font-mono text-text-muted">
                 <span className={status === 'pending' || status === 'running' || status === 'done' ? 'text-emerald-400' : ''}>
-                  1. Queued (Celery)
+                  1. Queued
                 </span>
                 <span className={status === 'running' || status === 'done' ? 'text-emerald-400' : ''}>
-                  2. Sandboxed Running
+                  2. Running Tests
                 </span>
                 <span className={status === 'done' ? 'text-emerald-400 font-bold' : ''}>
                   3. Verdict
@@ -93,7 +93,7 @@ export const SubmissionResultModal: React.FC<SubmissionResultModalProps> = ({
                 <div className="space-y-3">
                   <div className="w-12 h-12 rounded-full border-2 border-primary/30 border-t-primary animate-spin mx-auto" />
                   <div className="text-sm font-mono text-text-secondary">
-                    Evaluating solution in Docker sandbox...
+                    Evaluating your solution...
                   </div>
                 </div>
               ) : (

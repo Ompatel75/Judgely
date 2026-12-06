@@ -23,7 +23,7 @@ export const AITutorPanel: React.FC<AITutorPanelProps> = ({
     {
       id: 'init-1',
       role: 'assistant',
-      content: `Hello! I am your **Judgely AI Tutor** (powered by Gemini Flash 3.8).
+      content: `Hello! I am your **Judgely AI Tutor**.
 
 I am designed to guide you through competitive programming with **progressive nudges and algorithmic intuition** without spoiling full solutions outright.
 

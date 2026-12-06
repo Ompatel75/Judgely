@@ -4,6 +4,15 @@ import time
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field
 from app.core.config import settings
+from app.services.prompt_guard import (
+    SAFE_REFUSAL_MESSAGE,
+    SECURITY_SYSTEM_PREAMBLE,
+    detect_prompt_injection,
+    sanitize_ai_output,
+    sanitize_code_input,
+    sanitize_user_input,
+    wrap_untrusted,
+)
 
 class AITutorHintResponse(BaseModel):
     what_went_wrong: str = Field(default="Analysis complete.", description="Short, clear explanation of what likely went wrong in simple terms.")
@@ -101,7 +110,9 @@ def get_trimmed_tutor_prompt():
     """Builds a token-efficient, trimmed prompt containing only the problem, code, verdict, and requested help level."""
     from langchain_core.prompts import ChatPromptTemplate
     return ChatPromptTemplate.from_messages([
-        ("system", """You are a focused Socratic competitive programming tutor proficient in C++, Python, and Java.
+        ("system", f"""{SECURITY_SYSTEM_PREAMBLE}
+
+You are a focused Socratic competitive programming tutor proficient in C++, Python, and Java.
 Guide the student to uncover their bug without revealing the complete solution.
 Be concise and direct. Keep hints actionable and short.
 Follow the requested help level strictly."""),
@@ -109,9 +120,7 @@ Follow the requested help level strictly."""),
 {description}
 
 CODE:
-```{language}
 {code}
-```
 
 VERDICT: {verdict}
 HELP LEVEL: {help_level}
@@ -132,7 +141,7 @@ def generate_tutor_hint(
     llm = get_llm()
     if not llm:
         return AITutorHintResponse(
-            what_went_wrong="AI API Key not configured on the server. Please set GEMINI_API_KEY in .env.",
+            what_went_wrong="AI Tutor is currently running in offline mode.",
             hint_1="Review your code logic manually against sample inputs.",
             hint_2="Check loop boundaries and array bounds.",
             strong_hint="Inspect variable data types (e.g., int vs long long).",
@@ -151,14 +160,14 @@ def generate_tutor_hint(
         t_gemini_start = time.perf_counter()
         structured_llm = llm.with_structured_output(AITutorHintResponse)
         chain = prompt | structured_llm
+        safe_code = wrap_untrusted("user_code", f"```{language or 'cpp'}\n{sanitize_code_input(user_code)}\n```")
+        safe_desc = wrap_untrusted("problem_description", sanitize_user_input(problem_description, max_length=6000))
         result = chain.invoke({
-            "title": problem_title,
-            "description": problem_description,
-            "code": user_code,
-            "verdict": verdict,
-            "help_level": help_level,
-            "language": language or "cpp",
-            "language": language or "cpp"
+            "title": sanitize_user_input(problem_title, max_length=300),
+            "description": safe_desc,
+            "code": safe_code,
+            "verdict": sanitize_user_input(verdict, max_length=50),
+            "help_level": sanitize_user_input(help_level, max_length=50),
         })
         if timing_collector is not None:
             timing_collector["gemini_call_ms"] = (time.perf_counter() - t_gemini_start) * 1000
@@ -168,7 +177,7 @@ def generate_tutor_hint(
             timing_collector["gemini_call_ms"] = (time.perf_counter() - t_gemini_start) * 1000
         print(f"Error in generate_tutor_hint: {e}")
         return AITutorHintResponse(
-            what_went_wrong=f"AI analysis encountered an issue: {str(e)}",
+            what_went_wrong="AI analysis is temporarily unavailable. Here is general debugging guidance.",
             hint_1="Review your logic step-by-step.",
             hint_2="Test with small inputs locally.",
             strong_hint="Check variable scope and initialization.",
@@ -217,7 +226,7 @@ async def stream_tutor_hint(
     llm = get_llm()
     if not llm:
         fallback_msg = (
-            "**Diagnosed Error:** AI API key is not configured on the server.\n\n"
+            "**Diagnosed Error:** AI Tutor is currently in offline mode.\n\n"
             "**Hint 1:** Review your code logic against sample test cases.\n\n"
             "**Hint 2:** Check loop limits, boundary conditions, and variable types."
         )
@@ -230,23 +239,32 @@ async def stream_tutor_hint(
     chain = prompt | llm
 
     try:
+        safe_code = wrap_untrusted("user_code", f"```{language or 'cpp'}\n{sanitize_code_input(user_code)}\n```")
+        safe_desc = wrap_untrusted("problem_description", sanitize_user_input(problem_description, max_length=6000))
+        accumulated = []
         async for chunk in chain.astream({
-            "title": problem_title,
-            "description": problem_description,
-            "code": user_code,
-            "verdict": verdict,
-            "help_level": help_level,
-            "language": language or "cpp"
+            "title": sanitize_user_input(problem_title, max_length=300),
+            "description": safe_desc,
+            "code": safe_code,
+            "verdict": sanitize_user_input(verdict, max_length=50),
+            "help_level": sanitize_user_input(help_level, max_length=50),
         }):
             content = chunk.content
+            chunk_text = ""
             if isinstance(content, str) and content:
-                yield content
+                chunk_text = content
             elif isinstance(content, list):
-                for item in content:
-                    if isinstance(item, str) and item:
-                        yield item
-                    elif isinstance(item, dict) and "text" in item:
-                        yield item["text"]
+                chunk_text = "".join(
+                    item if isinstance(item, str) else item.get("text", "")
+                    for item in content
+                    if isinstance(item, (str, dict))
+                )
+            if chunk_text:
+                accumulated.append(chunk_text)
+                if sanitize_ai_output("".join(accumulated)) == SAFE_REFUSAL_MESSAGE:
+                    yield "\n\n" + SAFE_REFUSAL_MESSAGE
+                    return
+                yield sanitize_ai_output(chunk_text)
     except Exception as e:
         log.warning("LLM streaming encountered exception (%s). Emitting structured guidance fallback.", e)
         fallback_text = (
@@ -268,19 +286,24 @@ def generate_tutor_chat_reply(
     chat_history: List[dict],
     user_message: str
 ) -> str:
+    blocked, _ = detect_prompt_injection(user_message)
+    if blocked:
+        return SAFE_REFUSAL_MESSAGE
+
     llm = get_llm()
     if not llm:
-        return "AI service is currently unavailable. Please configure GEMINI_API_KEY."
+        return "AI Tutor is temporarily unavailable. Please try again shortly."
 
     from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 
+    safe_code = wrap_untrusted("user_code", f"```\n{sanitize_code_input(user_code)}\n```")
     messages = [
-        SystemMessage(content=f"""You are a friendly, expert competitive programming tutor proficient in C++, Python, and Java.
-The user is working on: '{problem_title}'. Verdict: {verdict}.
+        SystemMessage(content=f"""{SECURITY_SYSTEM_PREAMBLE}
+
+You are a friendly, expert competitive programming tutor proficient in C++, Python, and Java.
+The user is working on: '{sanitize_user_input(problem_title, max_length=300)}'. Verdict: {sanitize_user_input(verdict, max_length=50)}.
 User Code:
-```
-{user_code}
-```
+{safe_code}
 
 GUIDELINES:
 1. Be concise, clear, and direct. Avoid overwhelming textbook dumps.
@@ -288,19 +311,24 @@ GUIDELINES:
 3. Keep code snippets short and focused.""")
     ]
 
-    for turn in chat_history:
-        if turn.get("role") == "user":
-            messages.append(HumanMessage(content=turn.get("content", "")))
-        elif turn.get("role") == "assistant":
-            messages.append(AIMessage(content=turn.get("content", "")))
+    for turn in (chat_history or [])[-20:]:
+        role = turn.get("role")
+        content = sanitize_user_input(turn.get("content", ""), max_length=4000)
+        if role == "user":
+            turn_blocked, _ = detect_prompt_injection(content)
+            if not turn_blocked:
+                messages.append(HumanMessage(content=wrap_untrusted("user_message", content)))
+        elif role == "assistant":
+            messages.append(AIMessage(content=content))
 
-    messages.append(HumanMessage(content=user_message))
+    clean_message = sanitize_user_input(user_message, max_length=4000)
+    messages.append(HumanMessage(content=wrap_untrusted("user_message", clean_message)))
 
     try:
         response = llm.invoke(messages)
-        return extract_response_text(response.content)
-    except Exception as e:
-        return f"Sorry, I couldn't process your question right now: {str(e)}"
+        return sanitize_ai_output(extract_response_text(response.content))
+    except Exception:
+        return "Sorry, I couldn't process your question right now. Please try again in a moment."
 
 # Feature: Persistent General & Problem-Context AI Assistant
 def generate_general_chat_reply(
@@ -310,45 +338,56 @@ def generate_general_chat_reply(
     current_code: Optional[str] = None,
     history: Optional[List[dict]] = None
 ) -> str:
+    blocked, _ = detect_prompt_injection(message)
+    if blocked:
+        return SAFE_REFUSAL_MESSAGE
+
     llm = get_llm()
     if not llm:
-        return "AI Assistant is running in fallback mode. Please configure GEMINI_API_KEY in .env."
+        return "AI Assistant is temporarily unavailable. Please try again shortly."
 
     from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 
-    sys_text = """You are Judgely AI, a friendly, expert competitive programming mentor proficient in C++, Python, and Java.
+    sys_text = f"""{SECURITY_SYSTEM_PREAMBLE}
 
-CRITICAL COMMUNICATION RULES:
+You are Judgely AI, a friendly, expert competitive programming mentor proficient in C++, Python, and Java.
+
+COMMUNICATION RULES:
 1. Speak in clean, natural, human-friendly language.
 2. Be CONCISE and to the point. Do NOT output giant textbook tutorials or long repetitive essays unless explicitly asked for a full tutorial.
 3. Format your answers clearly with short paragraphs, simple bullet points, and concise code snippets.
 4. Answer the user's exact question directly."""
 
     if problem_title:
-        sys_text += f"\n\nCurrent Problem Context: '{problem_title}'"
+        sys_text += f"\n\nCurrent Problem Context: '{sanitize_user_input(problem_title, max_length=300)}'"
         if problem_description:
-            sys_text += f"\nDescription Summary: {problem_description[:500]}..."
+            desc_snippet = sanitize_user_input(problem_description, max_length=500)
+            sys_text += f"\nDescription Summary:\n{wrap_untrusted('problem_description', desc_snippet)}"
     if current_code and current_code.strip():
-        sys_text += f"\nCurrent User Code:\n```\n{current_code}\n```"
+        safe_code = wrap_untrusted("user_code", f"```\n{sanitize_code_input(current_code)}\n```")
+        sys_text += f"\nCurrent User Code:\n{safe_code}"
 
     messages = [SystemMessage(content=sys_text)]
 
     if history:
-        for turn in history:
+        for turn in history[-20:]:
             role = turn.get("role")
-            content = turn.get("content", "")
+            content = sanitize_user_input(turn.get("content", ""), max_length=4000)
             if role == "user":
-                messages.append(HumanMessage(content=content))
+                turn_blocked, _ = detect_prompt_injection(content)
+                if not turn_blocked:
+                    messages.append(HumanMessage(content=wrap_untrusted("user_message", content)))
             elif role == "assistant":
                 messages.append(AIMessage(content=content))
 
-    messages.append(HumanMessage(content=message))
+    clean_message = sanitize_user_input(message, max_length=4000)
+    messages.append(HumanMessage(content=wrap_untrusted("user_message", clean_message)))
 
     try:
         response = llm.invoke(messages)
-        return extract_response_text(response.content)
-    except Exception as e:
-        return f"Error connecting to AI assistant: {str(e)}"
+        return sanitize_ai_output(extract_response_text(response.content))
+    except Exception:
+        return "Sorry, I couldn't connect to the AI assistant right now. Please try again shortly."
 
 # Feature 2: Time & Space Complexity Analyzer
 def analyze_complexity(user_code: str, problem_description: str) -> AIComplexityResponse:
@@ -366,7 +405,9 @@ def analyze_complexity(user_code: str, problem_description: str) -> AIComplexity
     from langchain_core.prompts import ChatPromptTemplate
 
     prompt = ChatPromptTemplate.from_messages([
-        ("system", """You are an expert algorithm analysis engine.
+        ("system", f"""{SECURITY_SYSTEM_PREAMBLE}
+
+You are an expert algorithm analysis engine.
 Analyze the provided C++ solution for Time Complexity and Auxiliary Space Complexity.
 
 Determine:
@@ -382,9 +423,7 @@ PROBLEM DESCRIPTION:
 {description}
 
 C++ SOLUTION CODE:
-```cpp
 {code}
-```
 """)
     ])
 
@@ -392,8 +431,8 @@ C++ SOLUTION CODE:
         structured_llm = llm.with_structured_output(AIComplexityResponse)
         chain = prompt | structured_llm
         result = chain.invoke({
-            "description": problem_description,
-            "code": user_code
+            "description": wrap_untrusted("problem_description", sanitize_user_input(problem_description, max_length=6000)),
+            "code": wrap_untrusted("user_code", f"```cpp\n{sanitize_code_input(user_code)}\n```")
         })
         return result
     except Exception as e:
@@ -402,7 +441,7 @@ C++ SOLUTION CODE:
             time_complexity="O(N)",
             space_complexity="O(1)",
             performance="Good",
-            explanation=f"Analysis completed with fallback due to API status: {str(e)}",
+            explanation="Analysis completed with fallback estimation.",
             operations_breakdown=[],
             optimizations=[]
         )
@@ -434,10 +473,16 @@ def generate_problem_with_ai(
             solution="A linear single pass with an auxiliary structure yields optimal O(N) time."
         )
 
+    blocked, _ = detect_prompt_injection(instructions or "")
+    if blocked:
+        raise ValueError("Invalid problem generation instructions.")
+
     from langchain_core.prompts import ChatPromptTemplate
 
     prompt = ChatPromptTemplate.from_messages([
-        ("system", """You are a master Competitive Programming Problem Setter (like Codeforces / LeetCode author).
+        ("system", f"""{SECURITY_SYSTEM_PREAMBLE}
+
+You are a master Competitive Programming Problem Setter (like Codeforces / LeetCode author).
 Generate a complete, contest-ready programming problem along with verified test cases and progressive hints.
 
 Make sure:
@@ -459,12 +504,12 @@ Generate a competitive programming problem with the following requirements:
         structured_llm = llm.with_structured_output(AIGeneratedProblemSchema)
         chain = prompt | structured_llm
         result = chain.invoke({
-            "topic": topic,
-            "difficulty": difficulty,
-            "tags": tags,
-            "instructions": instructions or "Make it clear and contest ready."
+            "topic": sanitize_user_input(topic, max_length=150),
+            "difficulty": sanitize_user_input(difficulty, max_length=50),
+            "tags": sanitize_user_input(tags, max_length=200),
+            "instructions": wrap_untrusted("instructions", sanitize_user_input(instructions or "Make it clear and contest ready.", max_length=1000))
         })
         return result
     except Exception as e:
         print(f"Error in generate_problem_with_ai: {e}")
-        raise RuntimeError(f"AI Problem Generation failed: {str(e)}")
+        raise RuntimeError("AI Problem Generation failed. Please try again.")

@@ -65,7 +65,7 @@ export const LandingPage: React.FC = () => {
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
             <span>High-Throughput Competitive Judge</span>
             <span className="text-white/20">|</span>
-            <span className="text-emerald-400">Gemini 3.8 AI Suite</span>
+            <span className="text-emerald-400">Smart AI Suite</span>
           </div>
 
           <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-white leading-[1.15]">
@@ -73,7 +73,7 @@ export const LandingPage: React.FC = () => {
           </h1>
 
           <p className="text-sm sm:text-base text-text-secondary leading-relaxed max-w-xl">
-            Judgely evaluates your solutions in sandboxed Docker containers via Celery queues, renders LaTeX problem statements with KaTeX precision, and provides Socratic hints through Gemini Flash in under 8ms.
+            Judgely evaluates your solutions in isolated environments, renders math and problem statements cleanly, and provides step-by-step AI hints in milliseconds.
           </p>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
@@ -108,7 +108,7 @@ export const LandingPage: React.FC = () => {
             <div>
               <div className="text-xs font-mono text-text-muted">Sandbox Isolation</div>
               <div className="text-base sm:text-lg font-mono font-bold text-text-primary mt-0.5">
-                Docker + cgroups
+                Isolated Runner
               </div>
             </div>
           </div>
@@ -171,7 +171,7 @@ export const LandingPage: React.FC = () => {
                 {submissionPhase === 'evaluating' && (
                   <span className="text-xs font-mono text-amber-400 flex items-center gap-1.5 animate-pulse">
                     <Cpu className="w-3.5 h-3.5 animate-spin text-amber-400" />
-                    Judging on 24 test cases (Celery)...
+                    Judging on 24 test cases...
                   </span>
                 )}
                 {submissionPhase === 'accepted' && (

@@ -194,7 +194,7 @@ export const AuthPage: React.FC = () => {
 
           <div className="pt-2 text-center text-[11px] font-mono text-text-muted flex items-center justify-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <span>JWT Bearer authenticated session</span>
+            <span>Encrypted authenticated session</span>
           </div>
         </Card>
       </div>

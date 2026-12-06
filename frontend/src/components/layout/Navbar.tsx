@@ -65,9 +65,9 @@ export const Navbar: React.FC = () => {
         <div className="flex items-center gap-3">
           <div className="hidden lg:flex items-center gap-2 px-2.5 py-1 rounded bg-surface-subtle border border-white/5 text-[11px] font-mono text-text-muted">
             <Sparkles className="w-3 h-3 text-emerald-400" />
-            <span>Gemini Flash 3.8</span>
+            <span>Judgely AI</span>
             <span className="text-white/20">|</span>
-            <span className="text-emerald-400">8ms Hints</span>
+            <span className="text-emerald-400">Instant Hints</span>
           </div>
 
           {isAuthenticated && user ? (

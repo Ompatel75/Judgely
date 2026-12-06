@@ -4,6 +4,15 @@ from pydantic import BaseModel, Field
 from langchain_core.prompts import PromptTemplate
 from langchain_core.output_parsers import JsonOutputParser
 from app.services.ai import get_llm, extract_response_text
+from app.services.prompt_guard import (
+    SAFE_REFUSAL_MESSAGE,
+    SECURITY_SYSTEM_PREAMBLE,
+    detect_prompt_injection,
+    sanitize_ai_output,
+    sanitize_code_input,
+    sanitize_user_input,
+    wrap_untrusted,
+)
 from app.schemas.ai_advanced import (
     CodeReviewSchema, HintResponse, PracticePlanResponse, InterviewEvaluationResponse
 )
@@ -16,14 +25,16 @@ def generate_code_review(problem_title: str, problem_description: str, user_code
     
     parser = JsonOutputParser(pydantic_object=CodeReviewSchema)
     prompt = PromptTemplate(
-        template="""You are an expert Software Engineer at a top MNC conducting a Code Review.
-Analyze the following code for a problem called '{problem_title}'.
+        template=f"""{SECURITY_SYSTEM_PREAMBLE}
+
+You are an expert Software Engineer at a top MNC conducting a Code Review.
+Analyze the following code for a problem called '{{problem_title}}'.
 
 Problem Description:
-{problem_description}
+{{problem_description}}
 
 User Code:
-{user_code}
+{{user_code}}
 
 Evaluate the code strictly on these criteria:
 1. Correctness
@@ -37,15 +48,15 @@ Evaluate the code strictly on these criteria:
 9. Optimizations
 10. Maintainability
 
-{format_instructions}""",
+{{format_instructions}}""",
         input_variables=["problem_title", "problem_description", "user_code"],
         partial_variables={"format_instructions": parser.get_format_instructions()},
     )
     chain = prompt | llm | parser
     response = chain.invoke({
-        "problem_title": problem_title,
-        "problem_description": problem_description,
-        "user_code": user_code
+        "problem_title": sanitize_user_input(problem_title, max_length=300),
+        "problem_description": wrap_untrusted("problem_description", sanitize_user_input(problem_description, max_length=6000)),
+        "user_code": wrap_untrusted("user_code", sanitize_code_input(user_code))
     })
     return CodeReviewSchema(**response)
 
@@ -133,19 +144,29 @@ Also provide text summaries for strengths, weaknesses, mistakes, recommended_top
     return InterviewEvaluationResponse(**response)
 
 def generate_interview_chat_reply(topic: str, difficulty: str, transcript: str) -> str:
+    blocked, _ = detect_prompt_injection(transcript)
+    if blocked:
+        return SAFE_REFUSAL_MESSAGE
+
     llm = get_llm()
     if not llm:
-        raise ValueError("LLM not configured.")
+        return "AI Interviewer is temporarily unavailable. Please try again shortly."
     
     prompt = PromptTemplate(
-        template="""You are a Technical Interviewer conducting a {difficulty} coding interview on {topic}.
+        template=f"""{SECURITY_SYSTEM_PREAMBLE}
+
+You are a Technical Interviewer conducting a {{difficulty}} coding interview on {{topic}}.
 Here is the transcript so far:
-{transcript}
+{{transcript}}
 
 Respond as the interviewer. Ask follow up questions, probe for complexity, ask about edge cases, or ask them to code. Keep it brief and conversational, just like a real interview. DO NOT give them the answer.
 Interviewer:""",
         input_variables=["difficulty", "topic", "transcript"]
     )
     chain = prompt | llm
-    response = chain.invoke({"difficulty": difficulty, "topic": topic, "transcript": transcript})
-    return extract_response_text(response.content)
+    response = chain.invoke({
+        "difficulty": sanitize_user_input(difficulty, max_length=50),
+        "topic": sanitize_user_input(topic, max_length=150),
+        "transcript": wrap_untrusted("transcript", sanitize_user_input(transcript, max_length=12000)),
+    })
+    return sanitize_ai_output(extract_response_text(response.content))

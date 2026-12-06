@@ -715,7 +715,7 @@ async function streamAITutorHints(submissionId) {
         const whereLook = document.getElementById('tutor-where');
         if (whereLook) whereLook.innerHTML = 'Highlighted in stream';
         const concept = document.getElementById('tutor-concept');
-        if (concept) concept.innerHTML = 'Real-Time Gemini Stream';
+        if (concept) concept.innerHTML = 'Real-Time AI Stream';
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder("utf-8");
@@ -984,7 +984,7 @@ async function runAIProblemGenerator() {
 
     const reviewWorkspace = document.getElementById('gen-review-workspace');
     reviewWorkspace.classList.remove('hidden');
-    reviewWorkspace.innerHTML = '<p style="color:var(--primary); text-align:center; padding:2rem;">🪄 LangChain & Gemini are crafting your competitive programming problem and test cases...</p>';
+    reviewWorkspace.innerHTML = '<p style="color:var(--primary); text-align:center; padding:2rem;">🪄 Judgely AI is crafting your competitive programming problem and test cases...</p>';
 
     try {
         const res = await fetch(`${API_URL}/problems/generate-ai`, {

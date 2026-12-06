@@ -188,7 +188,7 @@ export const AddProblemPage: React.FC = () => {
         <Card className="p-5 space-y-3">
           <h2 className="text-sm font-semibold text-text-primary border-b border-white/8 pb-2">
             Problem Statement *
-            <span className="text-text-muted font-normal text-[11px] ml-2">(Markdown + LaTeX supported)</span>
+            <span className="text-text-muted font-normal text-[11px] ml-2">(Markdown + Math supported)</span>
           </h2>
           <textarea
             className="w-full h-64 bg-[#0B0D10] border border-white/10 rounded-md px-3 py-2.5 text-xs font-mono text-text-primary placeholder-text-muted focus:outline-none focus:ring-1 focus:ring-primary resize-y"
